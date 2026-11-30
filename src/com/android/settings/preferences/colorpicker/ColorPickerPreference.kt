@@ -33,9 +33,10 @@ import android.os.Bundle
 import android.os.Parcel
 import android.os.Parcelable
 import android.provider.Settings
+import android.util.AttributeSet
+import android.util.TypedValue
 import androidx.preference.Preference
 import androidx.preference.PreferenceViewHolder
-import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup.LayoutParams
@@ -151,6 +152,20 @@ open class ColorPickerPreference : Preference, ColorPickerDialog.OnColorChangedL
             return Color.argb(alpha, red, green, blue)
         }
 
+        private fun parseColorString(raw: String?, fallback: Int): Int {
+            val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return fallback
+            return try {
+                when {
+                    trimmed.startsWith("#") -> Color.parseColor(trimmed)
+                    trimmed.startsWith("0x", ignoreCase = true) ->
+                        java.lang.Long.decode(trimmed).toInt()
+                    else -> trimmed.toInt()
+                }
+            } catch (_: Exception) {
+                fallback
+            }
+        }
+
         private fun createOvalShape(size: Int, color: Int): ShapeDrawable {
             val shape = ShapeDrawable(OvalShape())
             shape.intrinsicHeight = size
@@ -190,18 +205,26 @@ open class ColorPickerPreference : Preference, ColorPickerDialog.OnColorChangedL
     }
 
     override fun onGetDefaultValue(ta: TypedArray, index: Int): Any {
-        return ta.getInt(index, Color.BLACK)
+        val tv = ta.peekValue(index) ?: return Color.BLACK
+        return when {
+            tv.type >= TypedValue.TYPE_FIRST_COLOR_INT &&
+                tv.type <= TypedValue.TYPE_LAST_COLOR_INT -> tv.data
+            tv.type == TypedValue.TYPE_INT_DEC || tv.type == TypedValue.TYPE_INT_HEX -> tv.data
+            tv.type == TypedValue.TYPE_STRING ->
+                parseColorString(tv.string?.toString(), Color.BLACK)
+            else -> ta.getInt(index, Color.BLACK)
+        }
     }
 
     override fun onSetInitialValue(restorePersistedValue: Boolean, defaultValue: Any?) {
         // when using PreferenceDataStore, restorePersistedValue is always true (see Preference class for reference)
         // so we load the persistent value with getPersistedInt if available in the data store, 
         // and use defaultValue as fallback (onGetDefaultValue has been already called and it loaded the android:defaultValue attr from our xml).
-        val fallbackValue = defaultValue ?: Color.BLACK
+        val fallbackValue = (defaultValue as? Int) ?: Color.BLACK
         mCurrentValue = Settings.System.getInt(
-            context.contentResolver, key, fallbackValue as Int
+            context.contentResolver, key, fallbackValue
         )
-        mCurrentHexValue = convertToARGB(fallbackValue as Int)
+        mCurrentHexValue = convertToARGB(mCurrentValue)
         if (mAutoSummary) summary = mCurrentHexValue
         onColorChanged(mCurrentValue)
     }
@@ -210,7 +233,8 @@ open class ColorPickerPreference : Preference, ColorPickerDialog.OnColorChangedL
         mDensity = context.resources.displayMetrics.density
         if (attrs != null) {
             mAlphaSliderEnabled = attrs.getAttributeBooleanValue(null, "alphaSlider", false)
-            mDefaultValue = attrs.getAttributeIntValue(ANDROIDNS, "defaultValue", Color.BLACK)
+            val rawDefault = attrs.getAttributeValue(ANDROIDNS, "defaultValue")
+            mDefaultValue = parseColorString(rawDefault, Color.BLACK)
             mShowReset = attrs.getAttributeBooleanValue(SETTINGS_NS, "showReset", true)
             mShowPreview = attrs.getAttributeBooleanValue(SETTINGS_NS, "showPreview", true)
             mDividerAbove = attrs.getAttributeBooleanValue(SETTINGS_NS, "dividerAbove", false)
@@ -300,7 +324,9 @@ open class ColorPickerPreference : Preference, ColorPickerDialog.OnColorChangedL
         } else {
             mCurrentValue
         }
-        iView.setImageDrawable(createOvalShape(size, 0xFF000000.toInt() + imageColor))
+        val previewColor =
+            if (mAlphaSliderEnabled) imageColor else (imageColor or 0xFF000000.toInt())
+        iView.setImageDrawable(createOvalShape(size, previewColor))
         iView.tag = "preview"
     }
 
